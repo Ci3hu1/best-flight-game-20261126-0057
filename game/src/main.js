@@ -6,14 +6,14 @@
 // ?seed=N fixes the course dressing. ?shot=cover|title|approach|landed (with &seed=N)
 // stages that scene instead of running the loop, paints it twice and sets
 // window.__shotReady for a screenshot.
-import { BEST_KEY, LAST_LIGHT_SECONDS, STEP } from './config.js';
+import { BEST_KEY, STEP } from './config.js';
 import { createRandom } from './random.js';
 import { courseFeatures } from './course.js';
 import { createFlight, EVENT_CRASHED, EVENT_FUEL_EMPTY, EVENT_LANDED, EVENT_RING, EVENT_STALL } from './flight.js';
 import { createInput, ACTION_CONFIRM, ACTION_MUTE, ACTION_PAUSE, ACTION_RESTART } from './input.js';
 import { createAudio } from './audio.js';
 import { createRenderer, SCREEN_LANDED, SCREEN_OVER, SCREEN_PAUSED, SCREEN_PLAY, SCREEN_TITLE } from './render.js';
-import { createShotFlight, stageShot } from './shots.js';
+import { createShotFlight, stageShot, titleVistaState } from './shots.js';
 
 /** The longest frame the loop catches up on; a longer stall (a hidden tab) is dropped, not replayed. */
 const MAX_FRAME = 0.25;
@@ -30,6 +30,8 @@ const features = courseFeatures(random);
 const flight = createFlight(createRandom(seed ^ 0x5f3759df));
 const renderer = createRenderer(canvas, features);
 const audio = createAudio();
+/** One shared vista object for the title backdrop; assigned, never mutated. */
+const TITLE_VISTA = titleVistaState();
 
 function readBest() {
   try {
@@ -149,8 +151,9 @@ function runGame() {
     last = now;
     handleActions(now);
     if (screen === SCREEN_TITLE) {
-      // The title screen's backdrop: the plane holds over the sea, engine idling.
-      flight.state.timeLeft = LAST_LIGHT_SECONDS;
+      // The title screen's backdrop: the attract-mode vista over the island
+      // (terraces, Merapi, low sun), not the empty sea start.
+      Object.assign(flight.state, TITLE_VISTA);
     } else if (screen === SCREEN_PLAY) {
       while (accumulator >= STEP && screen === SCREEN_PLAY) {
         step(now);

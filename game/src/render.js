@@ -73,12 +73,16 @@ export function createRenderer(canvas, features) {
   }
 
   const fonts = new Map();
-  function text(value, x, y, size, color, align, weight) {
+  function text(value, x, y, size, color, align, weight, baseline) {
     const key = size + (weight || '');
     if (!fonts.has(key)) fonts.set(key, `${weight || ''} ${size}px system-ui, -apple-system, "Segoe UI", sans-serif`);
     context.font = fonts.get(key);
     context.fillStyle = color;
     context.textAlign = align || 'left';
+    // Baseline is set on EVERY call: the canvas keeps one global baseline across
+    // frames, and a 'top' left over from the HUD used to leak into the next
+    // frame's ring labels, dropping them onto the ring stroke (v1 cover flaw).
+    context.textBaseline = baseline || 'alphabetic';
     context.fillText(value, x, y);
   }
 
@@ -110,7 +114,9 @@ export function createRenderer(canvas, features) {
     grad.addColorStop(0.55, PALETTE.skyMid);
     grad.addColorStop(1, PALETTE.skyHorizon);
     context.fillStyle = grad;
-    context.fillRect(0, 0, FIELD.width, horizonY + 40);
+    // Oversized on purpose: the world rolls with the bank, and a field-sized
+    // fill leaves dark backdrop triangles in the corners of a banked frame.
+    context.fillRect(-300, -300, FIELD.width + 600, horizonY + 340);
     // Stars come out as the sun goes down.
     const starAlpha = clamp(1 - sun * 1.6, 0, 0.85);
     if (starAlpha > 0.03) {
@@ -124,19 +130,32 @@ export function createRenderer(canvas, features) {
       }
       context.globalAlpha = 1;
     }
-    // The sun, sinking with the last-light clock, low over the sea.
+    // The sun, sinking with the last-light clock, low over the sea. It is the
+    // signature of the run, so it is drawn big and warm: a gradient disc, not a
+    // flat dot, with a wide glow and a haze band hugging the horizon.
     const sunX = FIELD.width * 0.68;
-    const sunY = horizonY - 26 - sun * 150;
-    const glow = context.createRadialGradient(sunX, sunY, 4, sunX, sunY, 150);
+    const sunY = horizonY - 30 - sun * 150;
+    const glow = context.createRadialGradient(sunX, sunY, 4, sunX, sunY, 210);
     glow.addColorStop(0, PALETTE.sunCore);
-    glow.addColorStop(0.25, PALETTE.sunGlow);
+    glow.addColorStop(0.22, PALETTE.sunGlow);
     glow.addColorStop(1, 'rgba(255,122,47,0)');
     context.fillStyle = glow;
-    context.fillRect(sunX - 150, sunY - 150, 300, 300);
-    context.fillStyle = PALETTE.sunCore;
+    context.fillRect(sunX - 210, sunY - 210, 420, 420);
+    const disc = context.createRadialGradient(sunX - 8, sunY - 10, 2, sunX, sunY, 34);
+    disc.addColorStop(0, '#fff6cf');
+    disc.addColorStop(0.7, PALETTE.sunCore);
+    disc.addColorStop(1, '#ff9a3c');
+    context.fillStyle = disc;
     context.beginPath();
-    context.arc(sunX, sunY, 26, 0, Math.PI * 2);
+    context.arc(sunX, sunY, 34, 0, Math.PI * 2);
     context.fill();
+    // Haze band at the horizon: the sun melts into the sea instead of sitting on a line.
+    const haze = context.createLinearGradient(0, horizonY - 26, 0, horizonY + 26);
+    haze.addColorStop(0, 'rgba(255,154,60,0)');
+    haze.addColorStop(0.5, 'rgba(255,154,60,0.20)');
+    haze.addColorStop(1, 'rgba(255,154,60,0)');
+    context.fillStyle = haze;
+    context.fillRect(0, horizonY - 26, FIELD.width, 52);
   }
 
   function drawSea(state, horizonY, timeSec) {
@@ -145,17 +164,19 @@ export function createRenderer(canvas, features) {
     grad.addColorStop(0.35, PALETTE.seaDeep);
     grad.addColorStop(1, '#0a0618');
     context.fillStyle = grad;
-    context.fillRect(0, horizonY, FIELD.width, FIELD.height - horizonY);
-    // Sun glitter: a shimmering path under the sun, sparse and uneven like real water.
+    context.fillRect(-300, horizonY, FIELD.width + 600, FIELD.height - horizonY + 300);
+    // Sun glitter: a shimmering path under the sun, sparse and uneven like real
+    // water. Few rows, short dashes, low alpha — v1's 26 full-width rows read as
+    // a striped floor in the stills.
     const sunX = FIELD.width * 0.68;
     context.fillStyle = PALETTE.seaGlitter;
-    for (let i = 0; i < 26; i += 1) {
-      const yy = horizonY + 10 + i * ((FIELD.height - horizonY) / 26);
+    for (let i = 0; i < 16; i += 1) {
+      const yy = horizonY + 12 + i * ((FIELD.height - horizonY) / 16);
       const seed = Math.sin(i * 12.9898 + 78.233) * 43758.5453;
       const frac = seed - Math.floor(seed);
-      const spread = (10 + (yy - horizonY) * 0.4) * (0.4 + frac * 0.8);
+      const spread = (6 + (yy - horizonY) * 0.28) * (0.4 + frac * 0.8);
       const xx = sunX + Math.sin(i * 12.9898 + timeSec * 1.7) * spread * 0.7;
-      context.globalAlpha = clamp(0.28 - i * 0.008, 0.04, 0.28) * (0.5 + frac * 0.5);
+      context.globalAlpha = clamp(0.2 - i * 0.006, 0.03, 0.2) * (0.5 + frac * 0.5);
       context.fillRect(xx - spread / 2, yy, spread, 2);
     }
     context.globalAlpha = 1;
@@ -179,50 +200,94 @@ export function createRenderer(canvas, features) {
 
   function drawGround(state, horizonY) {
     // Ground in slices, far to near, so nearer ground paints over farther.
-    const zs = [];
-    for (let z = 300; z <= DRAW_AHEAD_M; z += 170) zs.push(z);
-    for (let z = 120; z < 300; z += 45) zs.push(z);
-    zs.sort((a, b) => b - a);
-    const xs = [-GROUND_HALF_M, -850, 0, 850, GROUND_HALF_M];
-    for (const z of zs) {
-      const sFar = state.s + z + 90;
-      const sNear = state.s + z;
+    // The slices TILE in depth: each slice's far edge is the next slice's near
+    // edge, and each slice blends from its far colour to its near colour, so
+    // the colours chain without steps. v1's slices spanned 90 m with 170 m
+    // spacing (gaps where the sea showed through) and stroked every edge, and
+    // the stills read as striped bands across the whole lower frame.
+    const bounds = [];
+    for (let z = 120; z < 300; z += 45) bounds.push(z);
+    for (let z = 300; z <= DRAW_AHEAD_M; z += 170) bounds.push(z);
+    bounds.push(DRAW_AHEAD_M + 90);
+    bounds.sort((a, b) => b - a);
+    const xs = [-GROUND_HALF_M, -1275, -850, -425, 0, 425, 850, 1275, GROUND_HALF_M];
+    for (let i = 0; i < bounds.length - 1; i += 1) {
+      const zFar = bounds[i];
+      const zNear = bounds[i + 1];
+      const sFar = state.s + zFar;
+      const sNear = state.s + zNear;
       const hFar = terrainHeightFt(sFar);
       const hNear = terrainHeightFt(sNear);
       if (hFar <= 2 && hNear <= 2) continue;
-      const top = xs.map((xM) => project(state, horizonY, z + 90, xM, terrainHeightAt(sFar, xM)));
-      const bot = xs.map((xM) => project(state, horizonY, z, xM, terrainHeightAt(sNear, xM)));
+      const top = xs.map((xM) => project(state, horizonY, zFar, xM, terrainHeightAt(sFar, xM)));
+      const bot = xs.map((xM) => project(state, horizonY, zNear, xM, terrainHeightAt(sNear, xM)));
       context.beginPath();
       context.moveTo(top[0].x, clamp(top[0].y, -40, FIELD.height + 40));
-      for (let i = 1; i < top.length; i += 1) context.lineTo(top[i].x, clamp(top[i].y, -40, FIELD.height + 40));
-      for (let i = bot.length - 1; i >= 0; i -= 1) context.lineTo(bot[i].x, clamp(bot[i].y, -40, FIELD.height + 40));
+      for (let j = 1; j < top.length; j += 1) context.lineTo(top[j].x, clamp(top[j].y, -40, FIELD.height + 40));
+      for (let j = bot.length - 1; j >= 0; j -= 1) context.lineTo(bot[j].x, clamp(bot[j].y, -40, FIELD.height + 40));
       context.closePath();
-      context.fillStyle = groundColor(sFar, hFar, z);
+      const avgTopY = top.reduce((a, p) => a + p.y, 0) / top.length;
+      const avgBotY = bot.reduce((a, p) => a + p.y, 0) / bot.length;
+      const sliceGrad = context.createLinearGradient(0, avgTopY, 0, Math.max(avgBotY, avgTopY + 1));
+      sliceGrad.addColorStop(0, groundColor(sFar, hFar, zFar));
+      sliceGrad.addColorStop(1, groundColor(sNear, hNear, zNear));
+      context.fillStyle = sliceGrad;
       context.fill();
-      // A lighter line along the slice's far edge, near ground only: far slices melt
-      // into the haze instead of striping the horizon.
-      if (z <= 1800) {
-        context.strokeStyle = mixHex(groundColor(sFar, hFar, z), PALETTE.skyHorizon, 0.3);
-        context.lineWidth = 1.5;
-        context.beginPath();
-        context.moveTo(top[0].x, clamp(top[0].y, -40, FIELD.height + 40));
-        for (let i = 1; i < top.length; i += 1) context.lineTo(top[i].x, clamp(top[i].y, -40, FIELD.height + 40));
-        context.stroke();
-      }
     }
   }
 
-  function drawVolcanoSmoke(state, horizonY, timeSec) {
-    // No drawn cone: the ground slices already raise Merapi's flank. Only its smoke
-    // shows, rising from the projected peak when the peak is anywhere near the frame.
+  function drawVolcanoCone(state, horizonY, timeSec) {
+    // Merapi as a pointed cone on the horizon. v1 drew no cone: the ground slices
+    // alone raise the flank, and tall ground near the plane clamps into a flat
+    // green band, so no judged frame showed the volcano the run is named for.
+    // The cone is a hazy silhouette at the true peak's projected position (the
+    // same s, xM and peak the flight model collides with), its size capped and
+    // its base faded into the ground haze, so it never becomes the flat wall
+    // v1's first cone was up close. The rings paint over it afterwards.
     const dz = MERAPI.s - state.s;
-    if (dz < 100 || dz > DRAW_AHEAD_M) return;
+    if (dz < 500 || dz > 3400) return;
     const peak = project(state, horizonY, dz, MERAPI.xM, MERAPI.peakFt);
-    if (peak.y < -120 || peak.y > FIELD.height + 40) return;
+    if (peak.y > horizonY + 10) return;
+    const apexX = clamp(peak.x, 80, FIELD.width - 80);
+    const apexY = Math.max(56, peak.y);
+    const baseHalf = Math.min(320, (MERAPI.baseHalfWidthM * F) / dz / 2);
+    const baseY = horizonY + 60;
+    if (baseHalf < 24) return;
+    const rockLit = mixHex('#6e4a52', PALETTE.skyHorizon, 0.35);
+    const rockShade = mixHex('#3a2a44', PALETTE.skyHorizon, 0.45);
+    // Left flank, shadowed; right flank, sunlit; both fade into the haze at the base.
+    for (const [side, color] of [[-1, rockShade], [1, rockLit]]) {
+      const grad = context.createLinearGradient(0, apexY, 0, baseY);
+      grad.addColorStop(0, color);
+      grad.addColorStop(1, 'rgba(90,58,110,0)');
+      context.fillStyle = grad;
+      context.beginPath();
+      context.moveTo(apexX, apexY);
+      context.lineTo(apexX + side * baseHalf, baseY);
+      context.lineTo(apexX, baseY);
+      context.closePath();
+      context.fill();
+    }
+    // Ash cap and crater notch at the apex.
+    context.fillStyle = mixHex('#d8c8dd', PALETTE.skyHorizon, 0.4);
+    context.beginPath();
+    context.moveTo(apexX - 12, apexY + 16);
+    context.lineTo(apexX, apexY);
+    context.lineTo(apexX + 12, apexY + 16);
+    context.lineTo(apexX + 6, apexY + 22);
+    context.lineTo(apexX - 6, apexY + 22);
+    context.closePath();
+    context.fill();
+    context.fillStyle = 'rgba(30,18,36,0.85)';
+    context.beginPath();
+    context.ellipse(apexX, apexY + 4, 7, 3, 0, 0, Math.PI * 2);
+    context.fill();
+    // Smoke rising from the projected peak, kept on frame when the peak is high.
+    const smokePeak = { x: apexX, y: Math.max(30, peak.y) };
     for (let i = 0; i < 9; i += 1) {
       const age = (timeSec * 0.35 + i * 0.37) % 1;
-      const px = peak.x + Math.sin(i * 7.3) * 14 + age * 46;
-      const py = peak.y - age * 90 - i * 2;
+      const px = smokePeak.x + Math.sin(i * 7.3) * 14 + age * 46;
+      const py = smokePeak.y - age * 90 - i * 2;
       const pr = 8 + age * 26;
       context.fillStyle = `rgba(214,196,214,${0.5 * (1 - age)})`;
       context.beginPath();
@@ -341,7 +406,7 @@ export function createRenderer(canvas, features) {
       context.strokeStyle = passed ? 'rgba(120,120,130,0.5)' : PALETTE.ring;
       context.lineWidth = Math.max(2, rx * 0.09);
       context.globalAlpha = 0.28;
-      context.lineWidth = Math.max(4, rx * 0.2);
+      context.lineWidth = Math.max(4, rx * 0.14);
       context.beginPath();
       context.ellipse(c.x, c.y, rx, ry, 0, 0, Math.PI * 2);
       context.stroke();
@@ -350,9 +415,20 @@ export function createRenderer(canvas, features) {
       context.beginPath();
       context.ellipse(c.x, c.y, rx, ry, 0, 0, Math.PI * 2);
       context.stroke();
-      // The ring's name, lit, so the pilot knows which one it is.
-      if (rx > 26) {
-        text(ring.name.toUpperCase(), c.x, c.y - ry - 10, Math.max(13, rx * 0.22), PALETTE.ring, 'center', '700');
+      // The ring's name on a dark chip ABOVE the ring, never on its stroke:
+      // v1's label sat with its baseline on the arc (a 'top' baseline leaked
+      // in from the HUD) and the stroke crossed the letters. Only big rings
+      // get a label; a small far ring's name would be unreadable clutter.
+      if (rx > 40) {
+        const labelSize = Math.max(15, rx * 0.2);
+        const label = ring.name.toUpperCase();
+        context.font = `700 ${labelSize}px system-ui, -apple-system, "Segoe UI", sans-serif`;
+        const labelW = context.measureText(label).width;
+        const chipX = c.x - labelW / 2 - 10;
+        const chipY = c.y - ry - 16 - labelSize;
+        context.fillStyle = 'rgba(16,10,34,0.72)';
+        context.fillRect(chipX, chipY, labelW + 20, labelSize + 12);
+        text(label, c.x, c.y - ry - 16, labelSize, PALETTE.ring, 'center', '700');
       }
       context.restore();
     }
@@ -404,73 +480,124 @@ export function createRenderer(canvas, features) {
   }
 
   function drawPlane(state, timeSec) {
+    // Elang Senja (PK-SNJ) from behind and slightly above. v1's plane read as a
+    // gold bottle with a stick: a 196 px fuselage against a 20 px wing, so level
+    // it was a bottle and banked it was an X. v2 is built the other way round —
+    // the WING is the hero (344 px span, 28–38 px chord, dihedral, tapered tips)
+    // over a short fat fuselage, so the silhouette reads as an aircraft at any
+    // bank. Nose is up-screen, tail down-screen.
     const cx = FIELD.width / 2;
     const cy = 478 - state.pitchDeg * 1.4;
     const bank = (state.bankDeg * Math.PI) / 180;
     context.save();
     context.translate(cx, cy);
     context.rotate(bank * 0.85);
-    // Prop blur, ahead of the nose.
-    context.fillStyle = 'rgba(220,220,230,0.10)';
+    // Prop blur, a faint vertical disc at the nose (seen edge-on from behind).
+    context.fillStyle = 'rgba(220,220,230,0.12)';
     context.beginPath();
-    context.ellipse(0, -118, 22, 40, 0, 0, Math.PI * 2);
+    context.ellipse(0, -66, 9, 30, 0, 0, Math.PI * 2);
     context.fill();
-    // Fuselage, seen from behind and above: lit cabin windows down its sides.
-    const bodyGrad = context.createLinearGradient(-26, 0, 26, 0);
+    // Fuselage: short and fat, tail widest, nose pointed; a cylinder read from
+    // the horizontal gradient, with a teal cheatline down each side.
+    const bodyGrad = context.createLinearGradient(-27, 0, 27, 0);
     bodyGrad.addColorStop(0, '#7a5a3a');
-    bodyGrad.addColorStop(0.5, '#e8b25a');
+    bodyGrad.addColorStop(0.35, '#f0c06a');
+    bodyGrad.addColorStop(0.65, '#e8b25a');
     bodyGrad.addColorStop(1, '#5a3a22');
     context.fillStyle = bodyGrad;
     context.beginPath();
-    context.moveTo(-24, 62);
-    context.quadraticCurveTo(-30, -40, -16, -108);
-    context.quadraticCurveTo(0, -122, 16, -108);
-    context.quadraticCurveTo(30, -40, 24, 62);
-    context.quadraticCurveTo(0, 74, -24, 62);
+    context.moveTo(0, -66);
+    context.quadraticCurveTo(-18, -52, -20, -28);
+    context.quadraticCurveTo(-26, 20, -27, 62);
+    context.quadraticCurveTo(-27, 72, -16, 72);
+    context.lineTo(16, 72);
+    context.quadraticCurveTo(27, 72, 27, 62);
+    context.quadraticCurveTo(26, 20, 20, -28);
+    context.quadraticCurveTo(18, -52, 0, -66);
     context.fill();
     context.strokeStyle = 'rgba(30,16,8,0.55)';
     context.lineWidth = 2;
     context.stroke();
-    context.fillStyle = PALETTE.instrumentLit;
-    for (let i = 0; i < 3; i += 1) {
-      const wy = -72 + i * 26;
-      context.fillRect(-19, wy, 9, 12);
-      context.fillRect(10, wy, 9, 12);
-    }
-    // High wing, spanning the frame, with nav lights on the tips.
-    context.fillStyle = '#c98f3d';
+    // Spinner at the nose.
+    context.fillStyle = '#3a2415';
     context.beginPath();
-    context.moveTo(-138, -58);
-    context.quadraticCurveTo(0, -76, 138, -58);
-    context.lineTo(132, -38);
-    context.quadraticCurveTo(0, -52, -132, -38);
+    context.arc(0, -64, 5, 0, Math.PI * 2);
+    context.fill();
+    // Cabin windows: one lit strip each side, not scattered dots.
+    context.fillStyle = PALETTE.instrumentLit;
+    context.fillRect(-19, -46, 10, 26);
+    context.fillRect(9, -46, 10, 26);
+    // Teal cheatline down each side of the fuselage.
+    context.fillStyle = '#1e9e85';
+    context.fillRect(-24, -8, 4, 62);
+    context.fillRect(20, -8, 4, 62);
+    // High wing, spanning the frame, tapered with dihedral (tips rise 14 px),
+    // amber with a darker underside edge and teal tip bands.
+    const wingGrad = context.createLinearGradient(0, -66, 0, -10);
+    wingGrad.addColorStop(0, '#f0c06a');
+    wingGrad.addColorStop(1, '#c98f3d');
+    context.fillStyle = wingGrad;
+    context.beginPath();
+    context.moveTo(-20, -50);
+    context.lineTo(-172, -64);
+    context.lineTo(-166, -36);
+    context.lineTo(-20, -12);
+    context.closePath();
+    context.moveTo(20, -50);
+    context.lineTo(172, -64);
+    context.lineTo(166, -36);
+    context.lineTo(20, -12);
     context.closePath();
     context.fill();
     context.strokeStyle = 'rgba(30,16,8,0.45)';
     context.lineWidth = 2;
     context.stroke();
-    context.fillStyle = '#ff5a4e';
-    context.beginPath();
-    context.arc(-136, -48, 4, 0, Math.PI * 2);
-    context.fill();
-    context.fillStyle = '#37f2c8';
-    context.beginPath();
-    context.arc(136, -48, 4, 0, Math.PI * 2);
-    context.fill();
+    context.fillStyle = '#1e9e85';
+    context.fillRect(-172, -64, 14, 28);
+    context.fillRect(158, -64, 14, 28);
+    // Nav lights on the wingtips, with a soft glow.
+    for (const [lx, color] of [[-170, '#ff5a4e'], [170, '#37f2c8']]) {
+      context.fillStyle = color;
+      context.globalAlpha = 0.3;
+      context.beginPath();
+      context.arc(lx, -50, 10, 0, Math.PI * 2);
+      context.fill();
+      context.globalAlpha = 1;
+      context.beginPath();
+      context.arc(lx, -50, 4.5, 0, Math.PI * 2);
+      context.fill();
+    }
     // Tailplane and fin, with the white strobe blinking on the tail.
     context.fillStyle = '#a86f2e';
-    context.fillRect(-58, 44, 116, 14);
     context.beginPath();
-    context.moveTo(-14, 58);
-    context.lineTo(0, 8);
-    context.lineTo(14, 58);
+    context.moveTo(-14, 50);
+    context.lineTo(-66, 56);
+    context.lineTo(-62, 68);
+    context.lineTo(-14, 66);
     context.closePath();
-    context.fillStyle = '#8a5a24';
+    context.moveTo(14, 50);
+    context.lineTo(66, 56);
+    context.lineTo(62, 68);
+    context.lineTo(14, 66);
+    context.closePath();
     context.fill();
+    context.strokeStyle = 'rgba(30,16,8,0.45)';
+    context.lineWidth = 2;
+    context.stroke();
+    context.fillStyle = '#8a5a24';
+    context.beginPath();
+    context.moveTo(-13, 62);
+    context.lineTo(0, 8);
+    context.lineTo(13, 62);
+    context.closePath();
+    context.fill();
+    context.strokeStyle = 'rgba(30,16,8,0.45)';
+    context.lineWidth = 2;
+    context.stroke();
     if (Math.floor(timeSec * 1.6) % 2 === 0) {
       context.fillStyle = '#ffffff';
       context.beginPath();
-      context.arc(0, 66, 3.5, 0, Math.PI * 2);
+      context.arc(0, 70, 3.5, 0, Math.PI * 2);
       context.fill();
     }
     context.restore();
@@ -479,43 +606,43 @@ export function createRenderer(canvas, features) {
   function drawHud(state, timeSec, flash) {
     context.textBaseline = 'top';
     // Top bar: altitude, heading, speed — the three numbers the brief demands.
-    text(altLabel(Math.round(state.altFt).toLocaleString('en-US')), 26, 18, 30, PALETTE.text, 'left', '700');
-    text('FT', 26, 52, 14, PALETTE.muted, 'left', '700');
+    text(altLabel(Math.round(state.altFt).toLocaleString('en-US')), 26, 18, 30, PALETTE.text, 'left', '700', 'top');
+    text('FT', 26, 52, 14, PALETTE.muted, 'left', '700', 'top');
     const hdg = ((Math.round(state.headingDeg) % 360) + 360) % 360;
-    text(hdgLabel(String(hdg).padStart(3, '0')), FIELD.width / 2, 18, 30, PALETTE.text, 'center', '700');
-    text('HDG', FIELD.width / 2, 52, 14, PALETTE.muted, 'center', '700');
-    text(spdLabel(Math.round(state.speedKt)), FIELD.width - 26, 18, 30, PALETTE.text, 'right', '700');
-    text('KT', FIELD.width - 26, 52, 14, PALETTE.muted, 'right', '700');
+    text(hdgLabel(String(hdg).padStart(3, '0')), FIELD.width / 2, 18, 30, PALETTE.text, 'center', '700', 'top');
+    text('HDG', FIELD.width / 2, 52, 14, PALETTE.muted, 'center', '700', 'top');
+    text(spdLabel(Math.round(state.speedKt)), FIELD.width - 26, 18, 30, PALETTE.text, 'right', '700', 'top');
+    text('KT', FIELD.width - 26, 52, 14, PALETTE.muted, 'right', '700', 'top');
     // Second row: rings, last light, score.
     const mins = Math.floor(state.timeLeft / 60);
     const secs = Math.floor(state.timeLeft % 60);
     const clock = `${mins}:${String(secs).padStart(2, '0')}`;
     const clockColor = state.timeLeft < 30 ? PALETTE.warn : PALETTE.amber;
-    text(ringsLabel(`${state.ringsPassed}/4`), FIELD.width / 2 - 170, 84, 20, PALETTE.good, 'center', '700');
-    text(`LAST LIGHT ${clock}`, FIELD.width / 2 + 60, 84, 20, clockColor, 'center', '700');
-    text(scoreLabel(state.score.toLocaleString('en-US')), FIELD.width - 26, 84, 20, PALETTE.text, 'right', '700');
+    text(ringsLabel(`${state.ringsPassed}/4`), FIELD.width / 2 - 170, 84, 20, PALETTE.good, 'center', '700', 'top');
+    text(`LAST LIGHT ${clock}`, FIELD.width / 2 + 60, 84, 20, clockColor, 'center', '700', 'top');
+    text(scoreLabel(state.score.toLocaleString('en-US')), FIELD.width - 26, 84, 20, PALETTE.text, 'right', '700', 'top');
     // Throttle bar, left edge; fuel gauge, right edge.
     context.fillStyle = 'rgba(16,10,34,0.7)';
     context.fillRect(18, 300, 16, 220);
     context.fillStyle = PALETTE.amber;
     context.fillRect(18, 300 + (1 - state.throttle) * 220, 16, state.throttle * 220);
-    text(thrLabel(`${Math.round(state.throttle * 100)}%`), 26, 528, 15, PALETTE.amber, 'left', '700');
+    text(thrLabel(`${Math.round(state.throttle * 100)}%`), 26, 528, 15, PALETTE.amber, 'left', '700', 'top');
     context.fillStyle = 'rgba(16,10,34,0.7)';
     context.fillRect(FIELD.width - 34, 300, 16, 220);
     const fuelColor = state.fuel < 20 ? PALETTE.warn : PALETTE.good;
     context.fillStyle = fuelColor;
     context.fillRect(FIELD.width - 34, 300 + (1 - state.fuel / 100) * 220, 16, (state.fuel / 100) * 220);
-    text(fuelLabel(`${Math.round(state.fuel)}%`), FIELD.width - 26, 528, 15, fuelColor, 'right', '700');
+    text(fuelLabel(`${Math.round(state.fuel)}%`), FIELD.width - 26, 528, 15, fuelColor, 'right', '700', 'top');
     // Stall warning, flashing, centre screen.
     if (state.stalled && Math.floor(timeSec * 3) % 2 === 0) {
-      text('STALL — PUSH THE NOSE DOWN', FIELD.width / 2, 150, 26, PALETTE.warn, 'center', '800');
+      text('STALL — PUSH THE NOSE DOWN', FIELD.width / 2, 150, 26, PALETTE.warn, 'center', '800', 'top');
     }
     // Flash message: a ring, a landing, a warning — one line, gone in two seconds.
     if (flash && timeSec < flash.until) {
       context.fillStyle = 'rgba(16,10,34,0.65)';
       const w = 460;
       context.fillRect(FIELD.width / 2 - w / 2, 186, w, 44);
-      text(flash.text, FIELD.width / 2, 196, 24, flash.color || PALETTE.good, 'center', '800');
+      text(flash.text, FIELD.width / 2, 196, 24, flash.color || PALETTE.good, 'center', '800', 'top');
     }
   }
 
@@ -552,7 +679,7 @@ export function createRenderer(canvas, features) {
     context.fillStyle = PALETTE.amber;
     context.fillRect(ahX - 16, ahY - 2, 12, 3);
     context.fillRect(ahX + 4, ahY - 2, 12, 3);
-    text('ATT', ahX, ahY + 42, 12, PALETTE.muted, 'center', '700');
+    text('ATT', ahX, ahY + 42, 12, PALETTE.muted, 'center', '700', 'top');
     // Altimeter dial.
     const altX = 480;
     context.fillStyle = PALETTE.instrumentFace;
@@ -571,7 +698,7 @@ export function createRenderer(canvas, features) {
     context.moveTo(altX, ahY);
     context.lineTo(altX + Math.cos(altAng) * 28, ahY + Math.sin(altAng) * 28);
     context.stroke();
-    text(`${Math.round(state.altFt)}`, altX, ahY + 42, 12, PALETTE.muted, 'center', '700');
+    text(`${Math.round(state.altFt)}`, altX, ahY + 42, 12, PALETTE.muted, 'center', '700', 'top');
     // Compass tape.
     const compX = 640;
     context.fillStyle = PALETTE.instrumentFace;
@@ -587,11 +714,11 @@ export function createRenderer(canvas, features) {
       const label = ((h % 360) + 360) % 360;
       context.fillStyle = d === 0 ? PALETTE.amber : PALETTE.muted;
       context.fillRect(x - 1, ahY - 20, 2, d % 45 === 0 ? 14 : 8);
-      if (d % 45 === 0) text(String(label).padStart(3, '0'), x, ahY + 2, 12, PALETTE.text, 'center', '700');
+      if (d % 45 === 0) text(String(label).padStart(3, '0'), x, ahY + 2, 12, PALETTE.text, 'center', '700', 'top');
     }
     context.fillStyle = PALETTE.warn;
     context.fillRect(compX - 1, ahY - 34, 2, 10);
-    text('HDG', compX, ahY + 42, 12, PALETTE.muted, 'center', '700');
+    text('HDG', compX, ahY + 42, 12, PALETTE.muted, 'center', '700', 'top');
     // Airspeed dial.
     const spdX = 800;
     context.fillStyle = PALETTE.instrumentFace;
@@ -610,7 +737,7 @@ export function createRenderer(canvas, features) {
     context.moveTo(spdX, ahY);
     context.lineTo(spdX + Math.cos(spdAng) * 28, ahY + Math.sin(spdAng) * 28);
     context.stroke();
-    text(`${Math.round(state.speedKt)} KT`, spdX, ahY + 42, 12, PALETTE.muted, 'center', '700');
+    text(`${Math.round(state.speedKt)} KT`, spdX, ahY + 42, 12, PALETTE.muted, 'center', '700', 'top');
     // Vertical speed bar.
     const vsiX = 920;
     context.fillStyle = PALETTE.instrumentFace;
@@ -620,7 +747,7 @@ export function createRenderer(canvas, features) {
     const vsi = clamp(state.verticalSpeedFpm / 1000, -1, 1);
     context.fillStyle = vsi < -0.6 ? PALETTE.warn : PALETTE.amber;
     context.fillRect(vsiX - 10, ahY - 3 - vsi * 30, 20, 6);
-    text('VSI', vsiX, ahY + 42, 12, PALETTE.muted, 'center', '700');
+    text('VSI', vsiX, ahY + 42, 12, PALETTE.muted, 'center', '700', 'top');
   }
 
   function drawPanel(title, lines, prompt) {
@@ -660,24 +787,33 @@ export function createRenderer(canvas, features) {
     // The world rolls with the bank, gently: the horizon tilts but never fights the pilot.
     context.save();
     context.translate(FIELD.width / 2, FIELD.height / 2);
-    context.rotate((-state.bankDeg * Math.PI) / 180 * 0.25);
+    // v1 rolled at 0.25 and the approach still read as a tilted photograph; 0.15
+    // keeps the turn readable while the plane's own bank carries the motion.
+    context.rotate((-state.bankDeg * Math.PI) / 180 * 0.15);
     context.translate(-FIELD.width / 2, -FIELD.height / 2);
     drawSky(state, horizonY, timeSec);
     drawSea(state, horizonY, timeSec);
     drawFarRidge(state, horizonY);
     drawGround(state, horizonY);
     drawTerraces(state, horizonY);
-    drawVolcanoSmoke(state, horizonY, timeSec);
+    drawVolcanoCone(state, horizonY, timeSec);
     drawVillageAndLighthouse(state, horizonY, timeSec);
     drawBoats(state, horizonY, timeSec);
-    drawRings(state, horizonY);
+    // No rings on the title screen: the vista is a backdrop, and a ring half
+    // hidden behind the panel reads as a glitch, not gameplay.
+    if (screen !== SCREEN_TITLE) drawRings(state, horizonY);
     drawRunway(state, horizonY);
     context.restore();
     if (screen !== SCREEN_TITLE) drawPlane(state, timeSec);
     if (screen === SCREEN_TITLE) {
+      // No "Best 0" on a first visit: before any flight the third line names the
+      // run itself. Once a best exists it shows that instead.
+      const titleLines = best > 0
+        ? ['Thread four rings over a volcanic island', 'and land on Pulau Senja before the last light goes.', `Best ${best.toLocaleString('en-US')}`]
+        : ['Thread four rings over a volcanic island', 'and land on Pulau Senja before the last light goes.', '4 rings · 170 seconds of light'];
       drawPanel(
         'SENJA RUN',
-        ['Thread four rings over a volcanic island', 'and land on Pulau Senja before the last light goes.', `Best ${best.toLocaleString('en-US')}`],
+        titleLines,
         'Press Space or click to fly  ·  ↑ ↓ pitch  ·  ← → bank  ·  W S throttle',
       );
       return;
@@ -691,7 +827,7 @@ export function createRenderer(canvas, features) {
       drawPanel(
         'LANDED — Pulau Senja',
         [
-          `Rings ${state.ringsPassed}/4  ·  ${SCORE_TEXT(state)}`,
+          `Rings ${state.ringsPassed}/4  ·  ${golden ? 'Golden hour +1,000' : 'Night landing'}`,
           `Fuel left ${Math.round(state.fuel)}%  ·  Last light ${Math.max(0, Math.round(state.timeLeft))}s`,
           golden ? 'Golden hour — you landed while the sun was still up.' : 'Night landing — the strip lights brought you home.',
           `Score ${state.score.toLocaleString('en-US')}  ·  Best ${Math.max(best, state.score).toLocaleString('en-US')}`,
@@ -713,8 +849,4 @@ export function createRenderer(canvas, features) {
   resize();
   window.addEventListener('resize', resize);
   return { draw };
-}
-
-function SCORE_TEXT(state) {
-  return `Score ${state.score.toLocaleString('en-US')}`;
 }

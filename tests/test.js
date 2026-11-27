@@ -198,6 +198,15 @@ test('shots: the cover scene is deterministic for a fixed seed', () => {
   assert.ok(a.state.s > 3000, `cover s=${Math.round(a.state.s)}`);
 });
 
+test('shots: the title scene stages the island vista, not the sea start', () => {
+  const titled = flightWith();
+  const scene = stageShot('title', titled, 7);
+  assert.equal(scene.screen, 'title');
+  assert.ok(titled.state.s > 2000, `vista s=${Math.round(titled.state.s)}`);
+  assert.ok(titled.state.altFt > 1000, `vista alt=${Math.round(titled.state.altFt)}`);
+  assert.ok(titled.state.timeLeft > 0 && titled.state.timeLeft < 170, `vista light=${titled.state.timeLeft}`);
+});
+
 test('shots: the landed scene ends on the strip, the title scene on the title screen', () => {
   const landed = flightWith();
   const scene = stageShot('landed', landed, 7);

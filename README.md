@@ -4,12 +4,23 @@
 [![rank](https://make.fun/badge/best-flight-game-20261126-0057/Ci3hu1/best-flight-game-20261126-0057/rank.svg)](https://make.fun/bounty/best-flight-game-20261126-0057/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=best-flight-game-20261126-0057)
 [![reward](https://make.fun/badge/best-flight-game-20261126-0057/Ci3hu1/best-flight-game-20261126-0057/reward.svg)](https://make.fun/bounty/best-flight-game-20261126-0057?utm_source=github&utm_medium=readme&utm_campaign=best-flight-game-20261126-0057)
 
-**Senja Run — Last Light over Merapi.** A dusk island-hopper flight game that runs
+**Senja Run v2 — Last Light over Merapi.** A dusk island-hopper flight game that runs
 in a desktop browser from static files, no network needed. Fly the bush plane
 *Elang Senja* off the sea at sunset, thread four glowing rings over a volcanic
 Indonesian island — the coast, the rice terraces, the smoking cone of Gunung
 Merapi, the lighthouse point — and put her down on the short strip on Pulau
 Senja before the last light goes out.
+
+v2 rebuilds the look from the judged frames of v1 (rank 3431/6258 in round 1,
+11065/13681 in round 2, ~48% win rate — blind rounds, no written judge
+reasons): the aircraft is redrawn as a real chase-view silhouette instead of
+a gold bottle, Merapi is a pointed smoking cone on the horizon instead of a
+flat green band, the ring names sit on dark chips clear of the ring stroke,
+the terrain blends instead of striping, the title screen opens on an
+attract-mode vista of the island, and the landed panel no longer repeats its
+score. The game itself — rings, fuel, wind, stall, landing judgement,
+golden-hour bonus — is unchanged, and the autopilot still lands it 4/4 with
+a score of 4,700.
 
 The run's signature is the **last-light clock**: the sun visibly sinks as you
 fly, and landing while it is still up pays the golden-hour bonus. Each ring
